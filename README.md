@@ -1,0 +1,221 @@
+# DREAM GATE
+
+> マッチングを超えた「アイドル版 paiza」
+> アイドル志望者 × 事務所 マッチング & キャリアプラットフォーム
+
+スキルでつながる次世代アイドルマッチングサービスの **MVP 実装**。
+
+- 🎤 志望者: 自分のスキルをスコア化、案件応募・スカウト受信
+- 🏢 事務所: 審査制で信頼性担保、推薦エンジンで即戦力発掘
+- 💳 サブスク + 案件特集 + スカウトクレジットの 3 系統課金
+
+---
+
+## 機能ハイライト
+
+| 機能 | 説明 |
+|---|---|
+| ロール認証 | `ASPIRANT` / `AGENCY` / `ADMIN` を JWT + HTTP-Only Cookie で分離 |
+| スキル評価 | 自己申告 + 第三者評価をベイズ的に混合し finalScore を算出 |
+| ランクシステム | totalScore (0-1000) → S/A/B/C/D の 5 段階 |
+| マッチング | 案件↔志望者の適合度を 5 軸 100 点で算出 + 推薦理由を提示 |
+| スカウト | 事務所→志望者のダイレクトオファー、有効期限付き |
+| 決済 | Stripe Checkout (サブスク / ワンタイム) + Webhook 同期 |
+| 信頼性 | 審査制 + Trust Score でブラック事務所を排除 |
+
+## 技術スタック
+
+| 層 | 技術 |
+|---|---|
+| フレームワーク | Next.js 14 (App Router) + React 18 + TypeScript 5 |
+| スタイル | TailwindCSS 3 |
+| DB | Prisma 5 + SQLite (本番は PostgreSQL 15 を想定) |
+| 認証 | jose (JWT) + bcryptjs |
+| 決済 | Stripe SDK + Webhook 署名検証 |
+| バリデーション | Zod |
+
+> 企画書では Next.js 16.x が指定されていましたが、サンドボックスの Node.js 20.19 では Next.js 16 (Node 20.20+ 必須) が動作しないため Next.js 14 で実装しています。本番 EC2 (Node 20.20) では `next@^16` への昇格は package.json のバージョン書き換え + `npm install` のみで完了します。
+
+## クイックスタート
+
+```bash
+cd /home/user/webapp
+npm install                 # 依存をインストール (済)
+npx prisma db push          # スキーマを SQLite に反映 (済)
+npx tsx prisma/seed.ts      # サンプルデータ投入 (済)
+npm run dev                 # http://localhost:3000
+```
+
+### サンプルログイン
+
+| ロール | Email | Password |
+|---|---|---|
+| 運営 | `admin@dreamgate.jp` | `Passw0rd!` |
+| 事務所 (PRO 審査済) | `agency1@dreamgate.jp` | `Passw0rd!` |
+| 事務所 (BASIC 審査済) | `agency2@dreamgate.jp` | `Passw0rd!` |
+| 事務所 (FREE 審査中) | `agency3@dreamgate.jp` | `Passw0rd!` |
+| 志望者 | `みお@example.com` ほか 9 名 | `Passw0rd!` |
+
+## ディレクトリ構成
+
+```
+/home/user/webapp
+├── prisma/
+│   ├── schema.prisma          # 11 テーブル定義
+│   └── seed.ts                # サンプルデータ投入
+├── src/
+│   ├── app/                   # Next.js App Router
+│   │   ├── page.tsx           # ランディングページ
+│   │   ├── login / signup     # 認証 UI
+│   │   ├── dashboard          # 志望者ダッシュボード
+│   │   ├── agency             # 事務所ダッシュボード
+│   │   ├── jobs               # 案件一覧 + 詳細 + 応募
+│   │   ├── aspirants          # 志望者一覧
+│   │   ├── agencies           # 事務所一覧
+│   │   ├── billing            # 決済成功/キャンセル
+│   │   ├── docs               # オンラインドキュメント
+│   │   └── api/               # JSON API
+│   │       ├── auth/          # signup/login/logout/me
+│   │       ├── skills/        # スキル登録 + 評価
+│   │       ├── jobs/          # 案件 CRUD
+│   │       ├── applications/  # 応募
+│   │       ├── scouts/        # スカウト
+│   │       ├── recommend/     # 推薦エンジン
+│   │       └── billing/       # Stripe Checkout + Webhook
+│   ├── components/
+│   ├── lib/
+│   │   ├── prisma.ts          # Prisma クライアント
+│   │   ├── api.ts             # API ヘルパー (ok/fail/handleError)
+│   │   ├── validation.ts      # Zod スキーマ集
+│   │   ├── auth/              # JWT + bcrypt + session
+│   │   ├── skill/scoring.ts   # スキル評価アルゴリズム
+│   │   ├── matching/          # マッチング・推薦エンジン
+│   │   └── stripe/            # Checkout + Webhook
+│   └── types/
+├── docs/
+│   ├── ER_DIAGRAM.md          # ER 図 (Mermaid)
+│   ├── SKILL_ALGORITHM.md     # スキル評価仕様
+│   ├── MATCHING_ALGORITHM.md  # マッチング仕様
+│   └── BILLING.md             # 決済仕様
+├── .env / .env.example
+├── tailwind.config.ts
+├── tsconfig.json
+└── package.json
+```
+
+## データベース ER 図 (要約)
+
+```
+User ──1:1── AspirantProfile ──< AspirantSkill >── SkillCategory
+   │             │   │                                   ▲
+   │             │   ├──< SkillEvaluation >──────────────┘
+   │             │   ├──< Application >── Job
+   │             │   └──< Scout >─────────┴── AgencyProfile
+   └──1:1── AgencyProfile ──< Job >── Application / Scout
+                  │
+                  ├──< Payment >  (Stripe)
+                  └──< AgencyReview >
+```
+
+詳細: [docs/ER_DIAGRAM.md](docs/ER_DIAGRAM.md)
+
+## スキル評価ロジック (要約)
+
+```
+selfScore (自己申告)
+   │
+   ├─→ 評価ゼロ: finalScore = selfScore × 0.5    # ペナルティ
+   │
+   └─→ 評価あり:
+         confidence    = 1 - exp(-n / 5)
+         verifiedScore = Σ(score × source重み) / Σ重み  (IQR 外れ値除外)
+         finalScore    = (1-confidence) × (selfScore × 0.5)
+                       + confidence × verifiedScore
+
+totalScore = Σ(finalScore × カテゴリ重み) / Σカテゴリ重み × 10  (0-1000)
+rank ∈ {S(850+) | A(700+) | B(550+) | C(350+) | D(0+)}
+```
+
+詳細: [docs/SKILL_ALGORITHM.md](docs/SKILL_ALGORITHM.md)
+
+## マッチングスコア (要約)
+
+```
+match.total (0-100) =
+   skillFit (0-50)       # 要件スキル達成率
+ + attributeFit (0-20)   # 年齢/性別/エリア/ジャンル
+ + rankFit (0-15)        # minRank との差分（オーバースペック減点）
+ + trustBonus (0-10)     # 事務所 trustScore
+ + intentBonus (0-5)     # isOpenToScout
+```
+
+詳細: [docs/MATCHING_ALGORITHM.md](docs/MATCHING_ALGORITHM.md)
+
+## 決済フロー (要約)
+
+```
+Agency UI → POST /api/billing/checkout
+         → Stripe Checkout Session 作成 + Payment(PENDING) 保存
+         → Stripe Hosted Checkout
+         → POST /api/billing/webhook (checkout.session.completed)
+         → Payment(SUCCEEDED) + AgencyProfile.subscriptionPlan 更新
+```
+
+詳細: [docs/BILLING.md](docs/BILLING.md)
+
+## API 一覧
+
+### 認証
+- `POST /api/auth/signup`   新規登録 (志望者 / 事務所)
+- `POST /api/auth/login`    ログイン
+- `POST /api/auth/logout`   ログアウト
+- `GET  /api/auth/me`       自分の情報
+
+### スキル
+- `GET  /api/skills`            カテゴリ + 自分のスキル一覧
+- `POST /api/skills`            自己申告スコアの登録/更新 → 自動再計算
+- `POST /api/skills/evaluate`   第三者評価の付与（事務所/運営）
+
+### 案件
+- `GET    /api/jobs`            公開案件検索
+- `POST   /api/jobs`            案件作成（事務所）
+- `GET    /api/jobs/:id`        案件詳細
+- `PATCH  /api/jobs/:id`        案件更新
+- `DELETE /api/jobs/:id`        案件削除
+
+### 応募・スカウト
+- `GET  /api/applications`  応募一覧
+- `POST /api/applications`  応募（志望者）
+- `GET  /api/scouts`        スカウト一覧
+- `POST /api/scouts`        スカウト送信（事務所）
+
+### 推薦
+- `GET /api/recommend/jobs`         志望者向けおすすめ案件
+- `GET /api/recommend/aspirants`    事務所向けスカウト候補
+
+### 決済
+- `POST /api/billing/checkout`  Stripe Checkout Session 作成
+- `POST /api/billing/webhook`   Stripe Webhook 受信
+
+## 本番デプロイ (AWS EC2)
+
+企画書添付情報通り、以下構成で動作する想定:
+
+```
+EC2 (Amazon Linux 2023, Node.js 20.20, PM2)
+  └─ next start -p 3000
+       ├─ AWS RDS PostgreSQL 15
+       ├─ AWS S3 + CloudFront (アバター/動画)
+       ├─ AWS SES (通知メール)
+       └─ Stripe (Checkout + Webhook)
+```
+
+移行手順:
+1. `prisma/schema.prisma` の `provider` を `"postgresql"` に変更
+2. `.env.production` を設定 (DATABASE_URL / STRIPE_* / JWT_SECRET)
+3. `npx prisma migrate deploy`
+4. `npm run build && pm2 start npm --name dream-gate -- start`
+
+## ライセンス
+
+MIT (デモ目的)
