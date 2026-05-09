@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { getCurrentUser } from '@/lib/auth/session';
+import NotificationBell from './NotificationBell';
 
 export default async function Nav() {
   const user = await getCurrentUser();
@@ -24,6 +25,15 @@ export default async function Nav() {
           </Link>
           {user ? (
             <>
+              <Link href="/messages" className="hover:text-brand-600">
+                メッセージ
+              </Link>
+              <NotificationBell />
+              {user.role === 'ADMIN' && (
+                <Link href="/admin" className="text-purple-600 hover:underline">
+                  管理
+                </Link>
+              )}
               <Link
                 href={user.role === 'AGENCY' ? '/agency' : '/dashboard'}
                 className="btn-secondary"

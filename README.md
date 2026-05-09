@@ -197,24 +197,93 @@ Agency UI → POST /api/billing/checkout
 - `POST /api/billing/checkout`  Stripe Checkout Session 作成
 - `POST /api/billing/webhook`   Stripe Webhook 受信
 
-## 本番デプロイ (AWS EC2)
+## v2 追加機能 (Production Ready)
 
-企画書添付情報通り、以下構成で動作する想定:
+| 機能 | エンドポイント / UI | 概要 |
+|---|---|---|
+| 💬 メッセージング | `/messages`, `/api/messages` | 応募/スカウトのスレッド + 既読管理 + 8 秒ポーリング |
+| 🔔 通知 | `/notifications`, `/api/notifications`, `<NotificationBell>` | 未読バッジ + ドロップダウン + 30 秒ポーリング |
+| ⬆️ S3 アップロード | `/api/uploads/{presign,complete}`, `<UploadButton>` | 直 PUT presign → CDN 配信 (DEMO mode 対応) |
+| 🛡️ Super Admin | `/admin/*` | 事務所審査 / Trust Score 調整 / ユーザー停止 / 監査ログ |
+| 🤖 AI 自動採点 | `/api/ai/evaluate`, `lib/ai/evaluator.ts` | GPT-4o で動画/音声採点 → SkillEvaluation 自動連携 |
+| 🧪 テスト | `vitest` + `@playwright/test` | 39 unit / 9 e2e |
+| ☁️ Cloudflare Pages | `wrangler.toml`, `prisma/d1/` | D1 / Hyperdrive / R2 対応スクリプト |
+| 🐘 PostgreSQL 移行 | `scripts/migrate-to-postgres.sh` | SQLite → JSON dump → RDS Postgres 投入 |
+
+### 追加 API 一覧
 
 ```
-EC2 (Amazon Linux 2023, Node.js 20.20, PM2)
-  └─ next start -p 3000
-       ├─ AWS RDS PostgreSQL 15
-       ├─ AWS S3 + CloudFront (アバター/動画)
-       ├─ AWS SES (通知メール)
-       └─ Stripe (Checkout + Webhook)
+POST   /api/messages              スレッドにメッセージ送信
+GET    /api/messages              スレッド一覧 / 個別取得 + 既読化
+GET    /api/notifications         通知一覧 + 未読数
+POST   /api/notifications         既読化 (ids[] | all)
+POST   /api/uploads/presign       S3 PUT presign URL 発行
+POST   /api/uploads/complete      Asset を READY に
+POST   /api/ai/evaluate           AI 採点ジョブ実行
+GET    /api/ai/evaluate           Asset の AI 評価履歴
+POST   /api/admin/agencies/:id/verify       審査承認/却下/停止
+POST   /api/admin/agencies/:id/trust-score  Trust Score 調整
+POST   /api/admin/users/:id                 アカウント有効化/停止
 ```
 
-移行手順:
-1. `prisma/schema.prisma` の `provider` を `"postgresql"` に変更
-2. `.env.production` を設定 (DATABASE_URL / STRIPE_* / JWT_SECRET)
-3. `npx prisma migrate deploy`
-4. `npm run build && pm2 start npm --name dream-gate -- start`
+## 本番デプロイ
+
+### A. AWS EC2 + RDS PostgreSQL
+
+```bash
+# 0. RDS Postgres 構築 (docs/deploy/EC2_DEPLOYMENT.md)
+# 1. EC2 セットアップ (Amazon Linux 2023)
+bash deploy/ec2/setup.sh
+# 2. SQLite → PG データ移行
+DATABASE_URL=postgresql://... npm run migrate:pg
+# 3. Let's Encrypt SSL
+sudo certbot --nginx -d dreamvision.space
+```
+
+詳細: [docs/deploy/EC2_DEPLOYMENT.md](docs/deploy/EC2_DEPLOYMENT.md)
+
+### B. Cloudflare Pages + D1 / Hyperdrive
+
+```bash
+npm i -D wrangler @cloudflare/next-on-pages
+npx wrangler login
+npx wrangler d1 create dreamgate    # database_id を wrangler.toml に
+bash prisma/d1/sync.sh              # D1 schema 生成
+bash deploy/cloudflare/deploy.sh    # ビルド & デプロイ
+```
+
+詳細: [docs/deploy/CLOUDFLARE.md](docs/deploy/CLOUDFLARE.md)
+
+## テスト
+
+```bash
+npm run test              # vitest (39 unit tests)
+npm run test:e2e:install  # 初回のみ
+npm run test:e2e          # playwright (9 e2e tests)
+```
+
+| 種別 | ファイル | カバレッジ |
+|---|---|---|
+| unit | `tests/unit/scoring.test.ts` | rank/score/IQR/confidence |
+| unit | `tests/unit/matching.test.ts` | 5 軸スコア + reasons |
+| unit | `tests/unit/validation.test.ts` | Zod スキーマ全種 |
+| e2e  | `tests/e2e/auth.spec.ts` | LP / login / signup |
+| e2e  | `tests/e2e/aspirant-flow.spec.ts` | skills/jobs/messages/notifications |
+| e2e  | `tests/e2e/agency-flow.spec.ts` | agency dashboard / billing |
+
+## 環境変数
+
+`.env.example` および `deploy/ec2/.env.production.example` を参照。
+
+| Key | 必須 | 用途 |
+|---|---|---|
+| `DATABASE_URL` | ✓ | SQLite or Postgres |
+| `JWT_SECRET` | ✓ | 認証 |
+| `STRIPE_SECRET_KEY` |  | 課金 (省略時は demo) |
+| `STRIPE_WEBHOOK_SECRET` |  | Webhook |
+| `OPENAI_API_KEY` |  | AI 採点 (省略時は demo) |
+| `AWS_S3_BUCKET` |  | アップロード (省略時は demo) |
+| `AWS_CLOUDFRONT_DOMAIN` |  | 配信 |
 
 ## ライセンス
 

@@ -48,6 +48,12 @@ model User {
   // 監査ログ
   auditLogs AuditLog[]
 
+  // メッセージ送信者
+  sentMessages Message[] @relation("SentMessages")
+
+  // S3 アセット
+  assets Asset[]
+
   @@index([role])
 }
 
@@ -391,9 +397,76 @@ model Message {
 
   application Application? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   scout       Scout?       @relation(fields: [scoutId], references: [id], onDelete: Cascade)
+  sender      User         @relation("SentMessages", fields: [senderId], references: [id])
 
   @@index([applicationId])
   @@index([scoutId])
+  @@index([senderId])
+}
+
+// =====================================================================
+// 9. アセット (S3 画像 / 動画)
+// =====================================================================
+
+/// アップロードされたアバター・カバー・ポートフォリオ・スキル証跡など。
+/// SQLite では type/status を String で保持。Postgres 版では enum。
+model Asset {
+  id          String @id @default(cuid())
+  userId      String
+  type        String // "AVATAR" | "COVER" | "PORTFOLIO_IMAGE" | "PORTFOLIO_VIDEO" | "EVIDENCE_VIDEO" | "EVIDENCE_AUDIO"
+  status      String @default("UPLOADING") // "UPLOADING" | "READY" | "PROCESSING" | "FAILED" | "DELETED"
+  s3Key       String @unique
+  contentType String
+  fileSize    Int?
+
+  // 配信 URL
+  cdnUrl       String?
+  thumbnailUrl String?
+  hlsUrl       String?
+
+  // メディア属性
+  width    Int?
+  height   Int?
+  duration Float?
+
+  metadata String? // JSON
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  readyAt   DateTime?
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  aiEvaluations AIEvaluation[]
+
+  @@index([userId, type])
+  @@index([status])
+}
+
+// =====================================================================
+// 10. AI 評価ジョブ
+// =====================================================================
+
+/// Asset (動画/音声) に対する AI による自動採点ジョブ。
+/// Worker (もしくは API ルート内) が GPT-4 / Vision API を呼び出して結果を保存。
+model AIEvaluation {
+  id           String  @id @default(cuid())
+  assetId      String
+  aspirantId   String?
+  categoryCode String // "VOCAL" | "DANCE" | "ACTING" | ...
+  status       String  @default("PENDING") // "PENDING" | "RUNNING" | "DONE" | "FAILED"
+  score        Int?
+  reasoning    String?
+  metadata     String? // JSON: prompt/usage 等
+  errorMessage String?
+
+  createdAt   DateTime  @default(now())
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([aspirantId])
 }
 
 model Notification {

@@ -123,3 +123,78 @@ export const ScoutCreateSchema = z.object({
   body: z.string().min(1).max(2000),
   expiresInDays: z.number().int().min(1).max(60).default(14),
 });
+
+// =====================================================================
+// メッセージ
+// =====================================================================
+export const MessageCreateSchema = z
+  .object({
+    applicationId: z.string().optional(),
+    scoutId: z.string().optional(),
+    body: z.string().min(1).max(4000),
+  })
+  .refine((d) => !!d.applicationId || !!d.scoutId, {
+    message: 'applicationId または scoutId が必要です',
+  });
+
+// =====================================================================
+// 通知
+// =====================================================================
+export const NotificationMarkReadSchema = z.object({
+  ids: z.array(z.string().min(1)).optional(),
+  all: z.boolean().optional(),
+});
+
+// =====================================================================
+// アセット (S3 アップロード)
+// =====================================================================
+export const AssetTypeEnum = z.enum([
+  'AVATAR',
+  'COVER',
+  'PORTFOLIO_IMAGE',
+  'PORTFOLIO_VIDEO',
+  'EVIDENCE_VIDEO',
+  'EVIDENCE_AUDIO',
+]);
+
+export const AssetPresignSchema = z.object({
+  type: AssetTypeEnum,
+  contentType: z.string().min(1).max(100),
+  fileSize: z.number().int().min(1).max(500 * 1024 * 1024).optional(), // <=500MB
+  fileName: z.string().max(200).optional(),
+});
+
+export const AssetCompleteSchema = z.object({
+  assetId: z.string().min(1),
+  width: z.number().int().optional(),
+  height: z.number().int().optional(),
+  duration: z.number().optional(),
+});
+
+// =====================================================================
+// 管理者操作
+// =====================================================================
+export const AdminAgencyVerifySchema = z.object({
+  status: z.enum(['APPROVED', 'REJECTED', 'SUSPENDED', 'PENDING']),
+  comment: z.string().max(1000).optional(),
+});
+
+export const AdminTrustScoreSchema = z.object({
+  trustScore: z.number().int().min(0).max(100),
+  trustBadge: z.enum(['GOLD', 'SILVER', 'BRONZE']).nullable().optional(),
+  reason: z.string().max(500).optional(),
+});
+
+export const AdminUserToggleSchema = z.object({
+  isActive: z.boolean(),
+  reason: z.string().max(500).optional(),
+});
+
+// =====================================================================
+// AI 評価
+// =====================================================================
+export const AIEvaluateSchema = z.object({
+  assetId: z.string().min(1),
+  categoryCode: z.string().min(1).max(20),
+  aspirantId: z.string().optional(),
+});
