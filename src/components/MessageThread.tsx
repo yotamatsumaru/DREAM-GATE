@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { Send } from 'lucide-react';
 
 type Message = {
   id: string;
@@ -79,16 +80,23 @@ export default function MessageThread({
   }
 
   return (
-    <div className="flex flex-col h-[70vh] border border-gray-200 rounded-xl bg-white shadow-sm">
-      <div className="px-4 py-3 border-b bg-gray-50 rounded-t-xl">
-        <div className="text-sm text-gray-500">スレッド</div>
-        <div className="font-semibold">{partnerLabel ?? '—'}</div>
+    <div
+      className="flex flex-col h-[70vh] border border-slate-200 rounded-xl bg-white shadow-sm
+                 dark:bg-slate-900 dark:border-slate-800"
+    >
+      <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 rounded-t-xl dark:bg-slate-900/60 dark:border-slate-800">
+        <div className="text-sm text-slate-500 dark:text-slate-400">スレッド</div>
+        <div className="font-semibold text-slate-900 dark:text-slate-100">
+          {partnerLabel ?? '—'}
+        </div>
       </div>
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {loading ? (
-          <div className="text-gray-400 text-sm">読み込み中...</div>
+          <div className="text-slate-400 text-sm dark:text-slate-500">
+            読み込み中...
+          </div>
         ) : messages.length === 0 ? (
-          <div className="text-gray-400 text-sm">
+          <div className="text-slate-400 text-sm dark:text-slate-500">
             まだメッセージはありません。最初のメッセージを送りましょう。
           </div>
         ) : (
@@ -103,12 +111,16 @@ export default function MessageThread({
                   className={`max-w-[75%] rounded-2xl px-4 py-2 text-sm whitespace-pre-wrap ${
                     mine
                       ? 'bg-pink-500 text-white rounded-br-sm'
-                      : 'bg-gray-100 text-gray-800 rounded-bl-sm'
+                      : 'bg-slate-100 text-slate-800 rounded-bl-sm dark:bg-slate-800 dark:text-slate-100'
                   }`}
                 >
                   <div>{m.body}</div>
                   <div
-                    className={`text-[10px] mt-1 ${mine ? 'text-pink-100' : 'text-gray-400'}`}
+                    className={`text-[10px] mt-1 ${
+                      mine
+                        ? 'text-pink-100'
+                        : 'text-slate-400 dark:text-slate-500'
+                    }`}
                   >
                     {new Date(m.createdAt).toLocaleString('ja-JP')}
                     {mine && m.readAt ? ' ・ 既読' : ''}
@@ -121,23 +133,32 @@ export default function MessageThread({
         <div ref={bottomRef} />
       </div>
 
-      <form onSubmit={send} className="border-t p-3 flex gap-2 bg-white rounded-b-xl">
+      <form
+        onSubmit={send}
+        className="border-t border-slate-200 p-3 flex gap-2 bg-white rounded-b-xl
+                   dark:bg-slate-900 dark:border-slate-800"
+      >
         <textarea
           value={body}
           onChange={(e) => setBody(e.target.value)}
           rows={2}
           placeholder="メッセージを入力..."
-          className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-400"
+          className="flex-1 input text-sm resize-none"
         />
         <button
           type="submit"
           disabled={sending || !body.trim()}
-          className="px-4 py-2 bg-pink-500 hover:bg-pink-600 text-white rounded-lg text-sm font-medium disabled:opacity-50"
+          className="btn-primary !px-4 self-stretch"
         >
-          送信
+          <Send className="w-4 h-4" />
+          <span className="hidden sm:inline">送信</span>
         </button>
       </form>
-      {err && <div className="px-4 py-2 text-xs text-red-500">{err}</div>}
+      {err && (
+        <div className="px-4 py-2 text-xs text-red-500 dark:text-red-400">
+          {err}
+        </div>
+      )}
     </div>
   );
 }

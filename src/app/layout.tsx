@@ -1,5 +1,6 @@
 import './globals.css';
 import type { Metadata } from 'next';
+import ThemeScript from '@/components/ThemeScript';
 
 export const metadata: Metadata = {
   title: 'DREAM GATE - アイドル志望者×事務所マッチング',
@@ -13,8 +14,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="ja">
-      <body className="bg-slate-50 text-slate-900 antialiased">{children}</body>
+    <html lang="ja" suppressHydrationWarning>
+      <head>
+        <ThemeScript />
+      </head>
+      <body className="bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100 transition-colors">
+        {children}
+      </body>
     </html>
   );
 }

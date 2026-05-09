@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { Upload, Loader2 } from 'lucide-react';
 
 type AssetType =
   | 'AVATAR'
@@ -101,9 +102,22 @@ export default function UploadButton({
         type="button"
         onClick={pick}
         disabled={progress !== null}
-        className="px-3 py-1.5 text-sm bg-pink-500 hover:bg-pink-600 text-white rounded-lg disabled:opacity-50"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium
+                   bg-pink-500 hover:bg-pink-600 text-white rounded-lg
+                   disabled:opacity-50 transition-colors
+                   dark:bg-pink-500 dark:hover:bg-pink-400"
       >
-        {progress !== null ? `アップロード中 ${progress.toFixed(0)}%` : label}
+        {progress !== null ? (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin" />
+            アップロード中 {progress.toFixed(0)}%
+          </>
+        ) : (
+          <>
+            <Upload className="w-4 h-4" />
+            {label}
+          </>
+        )}
       </button>
       <input
         ref={ref}
@@ -112,7 +126,9 @@ export default function UploadButton({
         onChange={handleFile}
         className="hidden"
       />
-      {err && <div className="text-xs text-red-500 mt-1">{err}</div>}
+      {err && (
+        <div className="text-xs text-red-500 mt-1 dark:text-red-400">{err}</div>
+      )}
     </div>
   );
 }
