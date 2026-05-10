@@ -1,6 +1,18 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
-import { Sparkles, Pencil, User, BarChart3 } from 'lucide-react';
+import {
+  Sparkles,
+  Pencil,
+  User,
+  BarChart3,
+  Trophy,
+  Users as UsersIcon,
+  Flame,
+  Radio,
+  Dumbbell,
+  Wand2,
+  TrendingUp,
+} from 'lucide-react';
 import Nav from '@/components/Nav';
 import { RankBadge } from '@/components/RankBadge';
 import SkillRadarChart from '@/components/skill/SkillRadarChart';
@@ -72,6 +84,10 @@ export default async function DashboardPage() {
                   <BarChart3 className="w-4 h-4" />
                   スキルを可視化する
                 </Link>
+                <Link href="/dashboard/challenges" className="btn-primary">
+                  <Trophy className="w-4 h-4" />
+                  スキルを試す
+                </Link>
                 <Link href="/dashboard/skills" className="btn-secondary">
                   <Pencil className="w-4 h-4" />
                   スキルを編集
@@ -97,6 +113,93 @@ export default async function DashboardPage() {
                 </div>
               )}
             </div>
+          </div>
+        </section>
+
+        {/* スキルを試す ハブ */}
+        <section>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white inline-flex items-center gap-2">
+              <Trophy className="w-5 h-5 text-amber-500" />
+              スキルを試す
+            </h2>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              挑戦するほど評価が増えてランクが正確になります
+            </span>
+          </div>
+          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-3">
+            <Link
+              href="/dashboard/challenges"
+              className="card p-4 hover:border-amber-300 hover:shadow group"
+            >
+              <Trophy className="w-6 h-6 text-amber-500 mb-2 group-hover:scale-110 transition-transform" />
+              <div className="font-bold text-slate-900 dark:text-white">軸別チャレンジ</div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                VOCAL / DANCE / ACTING / MC / VISUAL / SNS のお題に挑戦
+              </p>
+            </Link>
+            <Link
+              href="/dashboard/peer-reviews"
+              className="card p-4 hover:border-emerald-300 hover:shadow group"
+            >
+              <UsersIcon className="w-6 h-6 text-emerald-500 mb-2 group-hover:scale-110 transition-transform" />
+              <div className="font-bold text-slate-900 dark:text-white">ピアレビュー</div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                3人を匿名でレビューすると自分も評価されます
+              </p>
+            </Link>
+            <Link
+              href="/dashboard/daily"
+              className="card p-4 hover:border-orange-300 hover:shadow group"
+            >
+              <Flame className="w-6 h-6 text-orange-500 mb-2 group-hover:scale-110 transition-transform" />
+              <div className="font-bold text-slate-900 dark:text-white">デイリータスク</div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                1日3分でストリーク&バッジを獲得
+              </p>
+            </Link>
+            <Link
+              href="/dashboard/auditions"
+              className="card p-4 hover:border-rose-300 hover:shadow group"
+            >
+              <Radio className="w-6 h-6 text-rose-500 mb-2 group-hover:scale-110 transition-transform" />
+              <div className="font-bold text-slate-900 dark:text-white">ライブオーディション</div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                即興のお題を視聴者&事務所が同時採点
+              </p>
+            </Link>
+            <Link
+              href="/dashboard/training"
+              className="card p-4 hover:border-sky-300 hover:shadow group"
+            >
+              <Dumbbell className="w-6 h-6 text-sky-500 mb-2 group-hover:scale-110 transition-transform" />
+              <div className="font-bold text-slate-900 dark:text-white">AIコーチ練習</div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                弱みに合わせた反復ドリルで30日後の伸びを可視化
+              </p>
+            </Link>
+            <Link
+              href="/dashboard/improv"
+              className="card p-4 hover:border-fuchsia-300 hover:shadow group"
+            >
+              <Wand2 className="w-6 h-6 text-fuchsia-500 mb-2 group-hover:scale-110 transition-transform" />
+              <div className="font-bold text-slate-900 dark:text-white">即興ガチャ</div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                ランダムなシーン制約で演技&MCを試す
+              </p>
+            </Link>
+            <Link
+              href="/dashboard/benchmark"
+              className="card p-4 hover:border-indigo-300 hover:shadow group sm:col-span-2 md:col-span-3"
+            >
+              <TrendingUp className="w-6 h-6 text-indigo-500 mb-2 group-hover:scale-110 transition-transform" />
+              <div className="font-bold text-slate-900 dark:text-white">
+                ベンチマーク
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                同ランク・全体の上位10%との差分を可視化（匿名）
+              </p>
+            </Link>
           </div>
         </section>
 
