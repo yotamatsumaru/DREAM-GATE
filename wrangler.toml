@@ -1,0 +1,30 @@
+name = "dream-gate"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+pages_build_output_dir = ".vercel/output/static"
+
+# =====================================================================
+# DREAM GATE - Cloudflare Pages 設定
+# =====================================================================
+# Pages Functions で Next.js (App Router) を実行するための設定。
+# DB は (a) D1 (SQLite 互換) (b) RDS Postgres + Hyperdrive のいずれか。
+#
+# (a) D1 を使う場合:
+[[d1_databases]]
+binding = "DB"
+database_name = "dreamgate"
+database_id = "your-d1-database-id-here"   # `wrangler d1 create dreamgate` で取得
+
+# (b) Hyperdrive 経由で RDS Postgres に繋ぐ場合（コメントアウトを切替）:
+# [[hyperdrive]]
+# binding = "DB_HYPERDRIVE"
+# id = "your-hyperdrive-config-id"
+
+# R2 (S3 代替): 動画/画像配信に使う場合
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "dreamgate-media"
+
+# 環境変数 (本番値は Cloudflare ダッシュボードの "Variables" で上書き推奨)
+[vars]
+NEXT_PUBLIC_APP_URL = "https://dreamvision.space"

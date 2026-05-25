@@ -48,6 +48,12 @@ model User {
   // 監査ログ
   auditLogs AuditLog[]
 
+  // メッセージ送信者
+  sentMessages Message[] @relation("SentMessages")
+
+  // S3 アセット
+  assets Asset[]
+
   @@index([role])
 }
 
@@ -391,9 +397,76 @@ model Message {
 
   application Application? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   scout       Scout?       @relation(fields: [scoutId], references: [id], onDelete: Cascade)
+  sender      User         @relation("SentMessages", fields: [senderId], references: [id])
 
   @@index([applicationId])
   @@index([scoutId])
+  @@index([senderId])
+}
+
+// =====================================================================
+// 9. アセット (S3 画像 / 動画)
+// =====================================================================
+
+/// アップロードされたアバター・カバー・ポートフォリオ・スキル証跡など。
+/// SQLite では type/status を String で保持。Postgres 版では enum。
+model Asset {
+  id          String @id @default(cuid())
+  userId      String
+  type        String // "AVATAR" | "COVER" | "PORTFOLIO_IMAGE" | "PORTFOLIO_VIDEO" | "EVIDENCE_VIDEO" | "EVIDENCE_AUDIO"
+  status      String @default("UPLOADING") // "UPLOADING" | "READY" | "PROCESSING" | "FAILED" | "DELETED"
+  s3Key       String @unique
+  contentType String
+  fileSize    Int?
+
+  // 配信 URL
+  cdnUrl       String?
+  thumbnailUrl String?
+  hlsUrl       String?
+
+  // メディア属性
+  width    Int?
+  height   Int?
+  duration Float?
+
+  metadata String? // JSON
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  readyAt   DateTime?
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  aiEvaluations AIEvaluation[]
+
+  @@index([userId, type])
+  @@index([status])
+}
+
+// =====================================================================
+// 10. AI 評価ジョブ
+// =====================================================================
+
+/// Asset (動画/音声) に対する AI による自動採点ジョブ。
+/// Worker (もしくは API ルート内) が GPT-4 / Vision API を呼び出して結果を保存。
+model AIEvaluation {
+  id           String  @id @default(cuid())
+  assetId      String
+  aspirantId   String?
+  categoryCode String // "VOCAL" | "DANCE" | "ACTING" | ...
+  status       String  @default("PENDING") // "PENDING" | "RUNNING" | "DONE" | "FAILED"
+  score        Int?
+  reasoning    String?
+  metadata     String? // JSON: prompt/usage 等
+  errorMessage String?
+
+  createdAt   DateTime  @default(now())
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([aspirantId])
 }
 
 model Notification {
@@ -460,4 +533,210 @@ model AuditLog {
 
   @@index([userId])
   @@index([action])
+}
+
+// =====================================================================
+// 11. スキル試し機能 (Challenge / PeerReview / DailyTask / LiveAudition / Training / Improv)
+// =====================================================================
+
+/// 軸別チャレンジ（運営が出題）
+model Challenge {
+  id           String   @id @default(cuid())
+  categoryCode String // VOCAL/DANCE/ACTING/MC/VISUAL/SNS
+  title        String
+  description  String
+  difficulty   Int      @default(1) // 1-5
+  rubricJson   String   @default("{}")
+  referenceUrl String?
+  mediaType    String   @default("VIDEO") // "VIDEO" | "AUDIO" | "IMAGE"
+  durationSec  Int      @default(30)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  attempts ChallengeAttempt[]
+
+  @@index([categoryCode, active])
+}
+
+model ChallengeAttempt {
+  id            String   @id @default(cuid())
+  aspirantId    String
+  challengeId   String
+  mediaUrl      String?
+  mediaType     String   @default("VIDEO")
+  aiScore       Int?
+  aiFeedback    String?
+  humanScore    Int?
+  humanFeedback String?
+  finalScore    Int?
+  status        String   @default("PENDING") // PENDING / AI_SCORED / HUMAN_REVIEWED / REJECTED
+  metadataJson  String   @default("{}")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  challenge Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@index([aspirantId])
+  @@index([challengeId])
+  @@index([status])
+}
+
+/// ピア・レビュー：志願者同士の相互評価
+model PeerReview {
+  id              String   @id @default(cuid())
+  reviewerId      String
+  targetAttemptId String
+  scoreVocal      Int?
+  scoreDance      Int?
+  scoreActing     Int?
+  scoreMc         Int?
+  scoreVisual     Int?
+  scoreSns        Int?
+  comment         String?
+  reliability     Float    @default(0.5)
+  createdAt       DateTime @default(now())
+
+  @@unique([reviewerId, targetAttemptId])
+  @@index([reviewerId])
+  @@index([targetAttemptId])
+}
+
+/// デイリー・ミニタスク
+model DailyTask {
+  id           String   @id @default(cuid())
+  categoryCode String
+  title        String
+  description  String
+  taskType     String
+  durationSec  Int      @default(60)
+  rubricJson   String   @default("{}")
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  @@index([categoryCode, active])
+}
+
+model DailyTaskAttempt {
+  id           String   @id @default(cuid())
+  aspirantId   String
+  taskId       String
+  score        Int?
+  metadataJson String   @default("{}")
+  createdAt    DateTime @default(now())
+
+  @@index([aspirantId, createdAt])
+  @@index([taskId])
+}
+
+/// ストリーク（連続日数）
+model Streak {
+  id            String   @id @default(cuid())
+  aspirantId    String   @unique
+  currentStreak Int      @default(0)
+  bestStreak    Int      @default(0)
+  lastActiveOn  String?
+  totalDays     Int      @default(0)
+  badgesJson    String   @default("[]")
+  updatedAt     DateTime @updatedAt
+}
+
+/// ライブオーディション
+model LiveAudition {
+  id          String    @id @default(cuid())
+  title       String
+  description String?
+  hostUserId  String
+  status      String    @default("SCHEDULED") // SCHEDULED / LIVE / ENDED
+  scheduledAt DateTime
+  startedAt   DateTime?
+  endedAt     DateTime?
+  topic       String?
+  roomCode    String    @unique @default(cuid())
+  createdAt   DateTime  @default(now())
+
+  performers LivePerformer[]
+  votes      LiveVote[]
+}
+
+model LivePerformer {
+  id         String   @id @default(cuid())
+  auditionId String
+  aspirantId String
+  orderIndex Int      @default(0)
+  status     String   @default("WAITING")
+  topic      String?
+  totalScore Int?
+  joinedAt   DateTime @default(now())
+
+  audition LiveAudition @relation(fields: [auditionId], references: [id], onDelete: Cascade)
+  votes    LiveVote[]
+
+  @@unique([auditionId, aspirantId])
+  @@index([auditionId])
+}
+
+model LiveVote {
+  id          String   @id @default(cuid())
+  auditionId  String
+  performerId String
+  voterUserId String
+  voterRole   String   @default("VIEWER")
+  scoreVocal  Int?
+  scoreDance  Int?
+  scoreActing Int?
+  scoreMc     Int?
+  scoreVisual Int?
+  scoreSns    Int?
+  overall     Int?
+  createdAt   DateTime @default(now())
+
+  audition  LiveAudition  @relation(fields: [auditionId], references: [id], onDelete: Cascade)
+  performer LivePerformer @relation(fields: [performerId], references: [id], onDelete: Cascade)
+
+  @@unique([performerId, voterUserId])
+  @@index([auditionId])
+}
+
+/// 練習セッション
+model TrainingSession {
+  id           String   @id @default(cuid())
+  aspirantId   String
+  categoryCode String
+  drillType    String
+  durationSec  Int      @default(60)
+  score        Int?
+  improvement  Int?
+  metadataJson String   @default("{}")
+  createdAt    DateTime @default(now())
+
+  @@index([aspirantId, categoryCode])
+}
+
+/// 即興カード（ガチャ風）
+model ImprovCard {
+  id          String   @id @default(cuid())
+  title       String
+  scenario    String
+  emotionTag  String?
+  rarity      String   @default("N") // N / R / SR / UR
+  scoreFactor Float    @default(1.0)
+  durationSec Int      @default(15)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  draws ImprovDraw[]
+}
+
+model ImprovDraw {
+  id         String   @id @default(cuid())
+  aspirantId String
+  cardId     String
+  attemptId  String?
+  score      Int?
+  drawnAt    DateTime @default(now())
+
+  card ImprovCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@index([aspirantId])
 }

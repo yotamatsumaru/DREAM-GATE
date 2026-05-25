@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import UploadButton from '@/components/UploadButton';
 
 interface Category {
   id: string;
@@ -125,7 +126,29 @@ export default function SkillsPage() {
                   setEvidence({ ...evidence, [cat.code]: e.target.value })
                 }
               />
-              <div className="text-right mt-2">
+              <div className="flex items-center justify-between mt-2">
+                <div className="flex items-center gap-2">
+                  <UploadButton
+                    type="EVIDENCE_VIDEO"
+                    accept="video/*,audio/*"
+                    label="動画/音声で証跡をアップロード"
+                    onComplete={async (a) => {
+                      setEvidence({ ...evidence, [cat.code]: a.cdnUrl });
+                      // AI 自動採点をキック (デモ可)
+                      await fetch('/api/ai/evaluate', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          assetId: a.assetId,
+                          categoryCode: cat.code,
+                        }),
+                      });
+                    }}
+                  />
+                  <span className="text-xs text-slate-500">
+                    アップロード後、AI が自動採点します
+                  </span>
+                </div>
                 <button
                   onClick={() => save(cat.code)}
                   className="btn-primary"

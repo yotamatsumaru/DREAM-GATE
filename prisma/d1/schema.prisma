@@ -1,0 +1,539 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// =====================================================================
+// DREAM GATE - Prisma Schema
+// アイドル志望者 × 事務所 マッチング & キャリアプラットフォーム
+// =====================================================================
+// NOTE:
+//  - MVP では SQLite を使用（提供されたサンドボックスに Postgres が
+//    無いため）。本番は AWS RDS PostgreSQL 15 を想定。
+//  - provider を "postgresql" に切り替えれば、ほぼそのまま動作する
+//    よう、SQLite 固有の構文は避けています。
+// =====================================================================
+
+
+
+// =====================================================================
+// 1. ユーザー / 認証
+// =====================================================================
+
+/// ユーザー種別
+/// - ASPIRANT  : アイドル志望者
+/// - AGENCY    : 芸能事務所（プロダクション）
+/// - ADMIN     : DREAM GATE 運営
+/// SQLite はネイティブ enum 非対応のため、String + zod 検証で表現。
+/// Postgres 移行時は enum 化を推奨。
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String
+  role          String // "ASPIRANT" | "AGENCY" | "ADMIN"
+  emailVerified DateTime?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  aspirantProfile AspirantProfile?
+  agencyProfile   AgencyProfile?
+
+  // 通知 / セッション
+  notifications Notification[]
+  sessions      Session[]
+
+  // 監査ログ
+  auditLogs AuditLog[]
+
+  // メッセージ送信者
+  sentMessages Message[] @relation("SentMessages")
+
+  // S3 アセット
+  assets Asset[]
+
+  @@index([role])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// =====================================================================
+// 2. 志望者プロフィール
+// =====================================================================
+
+model AspirantProfile {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // 基本情報
+  displayName String
+  realName    String? // 本名（事務所だけが見る）
+  birthDate   DateTime
+  gender      String // "FEMALE" | "MALE" | "OTHER"
+  prefecture  String // 都道府県
+  heightCm    Int?
+  bio         String? // 自己紹介
+
+  // メディア
+  avatarUrl     String?
+  coverUrl      String?
+  portfolioUrls String? // JSON 配列（写真/動画 URL）
+
+  // SNS
+  twitter   String?
+  instagram String?
+  tiktok    String?
+  youtube   String?
+
+  // ランク・スコア（自動算出）
+  totalScore    Int      @default(0) // 0-1000
+  rank          String   @default("D") // S/A/B/C/D
+  rankUpdatedAt DateTime @default(now())
+
+  // 公開設定
+  isPublic      Boolean @default(true)
+  isOpenToScout Boolean @default(true)
+
+  // 活動希望
+  desiredGenres String? // JSON: ["IDOL","ACTRESS","MODEL","VOICE","TALENT"]
+  availability  String? // "FULL_TIME" | "PART_TIME" | "WEEKENDS"
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // リレーション
+  skills           AspirantSkill[]
+  applications     Application[]
+  scoutsReceived   Scout[]           @relation("ScoutToAspirant")
+  favoriteAgencies Favorite[]
+  evaluations      SkillEvaluation[]
+
+  @@index([rank])
+  @@index([totalScore])
+  @@index([prefecture])
+}
+
+// =====================================================================
+// 3. スキルカテゴリ & 評価
+// =====================================================================
+
+/// スキルマスタ（運営が管理）
+/// 例: 歌唱力、ダンス、演技、トーク、ルックス、SNS発信力 など
+model SkillCategory {
+  id          String  @id @default(cuid())
+  code        String  @unique // "VOCAL", "DANCE", "ACTING", "MC", "VISUAL", "SNS"
+  name        String // 表示名
+  description String?
+  weight      Float   @default(1.0) // ランク算出時の重み（0.5〜2.0）
+  sortOrder   Int     @default(0)
+
+  aspirantSkills AspirantSkill[]
+  evaluations    SkillEvaluation[]
+}
+
+/// 志望者が保持する各スキルの評価値
+/// score は 0-100。totalScore = Σ (score * weight) を正規化。
+model AspirantSkill {
+  id         String @id @default(cuid())
+  aspirantId String
+  categoryId String
+
+  selfScore     Int     @default(0) // 自己申告 (0-100)
+  verifiedScore Int     @default(0) // 評価員/AI による検証スコア (0-100)
+  finalScore    Int     @default(0) // 採用される最終スコア
+  evidenceUrl   String? // 動画/音声などの証跡
+
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  aspirant AspirantProfile @relation(fields: [aspirantId], references: [id], onDelete: Cascade)
+  category SkillCategory   @relation(fields: [categoryId], references: [id])
+
+  @@unique([aspirantId, categoryId])
+  @@index([finalScore])
+}
+
+/// 第三者（運営/評価員/プロ）からの個別評価レコード
+/// 複数の評価を集計して AspirantSkill.verifiedScore を更新
+model SkillEvaluation {
+  id          String   @id @default(cuid())
+  aspirantId  String
+  categoryId  String
+  evaluatorId String? // 評価員の userId（null 可：AI 自動評価）
+  score       Int // 0-100
+  comment     String?
+  source      String   @default("HUMAN") // "HUMAN" | "AI" | "AUDITION"
+  createdAt   DateTime @default(now())
+
+  aspirant AspirantProfile @relation(fields: [aspirantId], references: [id], onDelete: Cascade)
+  category SkillCategory   @relation(fields: [categoryId], references: [id])
+
+  @@index([aspirantId, categoryId])
+}
+
+// =====================================================================
+// 4. 事務所プロフィール
+// =====================================================================
+
+model AgencyProfile {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  companyName    String
+  legalName      String?
+  representative String? // 代表者名
+  prefecture     String
+  address        String?
+  phone          String?
+  websiteUrl     String?
+  description    String?
+  logoUrl        String?
+  coverUrl       String?
+
+  // 審査・信頼性（重要：ブラック事務所排除）
+  verificationStatus String    @default("PENDING") // "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED"
+  verifiedAt         DateTime?
+  trustScore         Int       @default(50) // 0-100：契約遵守、評価などから自動算出
+  trustBadge         String? // "GOLD" | "SILVER" | "BRONZE" | null
+
+  // ジャンル
+  genres        String? // JSON: ["IDOL","ACTRESS",...]
+  foundedYear   Int?
+  employeeCount Int?
+
+  // サブスクリプション
+  subscriptionPlan     String    @default("FREE") // "FREE" | "BASIC" | "PRO"
+  subscriptionStatus   String    @default("INACTIVE") // "ACTIVE" | "INACTIVE" | "PAST_DUE" | "CANCELED"
+  stripeCustomerId     String?   @unique
+  stripeSubscriptionId String?   @unique
+  subscriptionEndsAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // リレーション
+  jobs         Job[]
+  scoutsSent   Scout[]        @relation("ScoutFromAgency")
+  applications Application[]
+  favoritedBy  Favorite[]
+  payments     Payment[]
+  reviews      AgencyReview[]
+
+  @@index([verificationStatus])
+  @@index([trustScore])
+  @@index([subscriptionPlan])
+}
+
+/// 事務所への評価（卒業者・在籍者からのレビュー）
+/// trustScore 算出の入力データの一つ
+model AgencyReview {
+  id          String   @id @default(cuid())
+  agencyId    String
+  authorId    String // userId
+  rating      Int // 1-5
+  title       String
+  body        String
+  isAnonymous Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  agency AgencyProfile @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  @@index([agencyId])
+}
+
+// =====================================================================
+// 5. 案件 / オーディション
+// =====================================================================
+
+model Job {
+  id          String @id @default(cuid())
+  agencyId    String
+  title       String
+  slug        String @unique
+  description String
+  jobType     String // "AUDITION" | "GIG" | "PERMANENT" | "TRAINEE"
+  genre       String // "IDOL" | "ACTRESS" | "MODEL" | ...
+
+  // 募集要件
+  minAge     Int?
+  maxAge     Int?
+  gender     String? // "FEMALE" | "MALE" | "ANY"
+  prefecture String?
+  remoteOk   Boolean @default(false)
+
+  // 必須スキル（最低スコア）
+  requiredSkills String? // JSON: [{"code":"VOCAL","minScore":60}, ...]
+  minRank        String? // 例: "B" 以上
+
+  // 報酬
+  compensationType String? // "MONTHLY" | "PROJECT" | "PER_GIG" | "TRAINEE"
+  compensationMin  Int? // 円
+  compensationMax  Int?
+
+  // 期間
+  applicationDeadline DateTime?
+  workStartAt         DateTime?
+  workEndAt           DateTime?
+
+  // ステータス
+  status      String    @default("DRAFT") // "DRAFT" | "PUBLISHED" | "CLOSED" | "FILLED"
+  publishedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  agency       AgencyProfile @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  applications Application[]
+
+  @@index([status])
+  @@index([genre])
+  @@index([prefecture])
+  @@index([agencyId, status])
+}
+
+// =====================================================================
+// 6. 応募 / スカウト
+// =====================================================================
+
+model Application {
+  id         String @id @default(cuid())
+  jobId      String
+  aspirantId String
+  agencyId   String // 検索高速化のため重複保持
+
+  message String? // 応募時メッセージ
+  status  String  @default("PENDING")
+  // PENDING | REVIEWING | SHORTLISTED | INTERVIEW | OFFERED | ACCEPTED | REJECTED | WITHDRAWN
+
+  matchScore Int? // 応募時に計算したマッチ度 (0-100)
+
+  reviewedAt DateTime?
+  decidedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  job      Job             @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  aspirant AspirantProfile @relation(fields: [aspirantId], references: [id], onDelete: Cascade)
+  agency   AgencyProfile   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  messages Message[]
+
+  @@unique([jobId, aspirantId])
+  @@index([status])
+  @@index([aspirantId])
+  @@index([agencyId])
+}
+
+/// 事務所 → 志望者へのスカウト（ダイレクトオファー）
+model Scout {
+  id         String  @id @default(cuid())
+  agencyId   String
+  aspirantId String
+  jobId      String? // 特定案件に紐付く場合
+
+  subject    String
+  body       String
+  matchScore Int? // 推薦アルゴリズムが算出した適合度
+
+  status String @default("SENT")
+  // SENT | OPENED | REPLIED | ACCEPTED | DECLINED | EXPIRED
+
+  expiresAt DateTime?
+  openedAt  DateTime?
+  repliedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  agency   AgencyProfile   @relation("ScoutFromAgency", fields: [agencyId], references: [id], onDelete: Cascade)
+  aspirant AspirantProfile @relation("ScoutToAspirant", fields: [aspirantId], references: [id], onDelete: Cascade)
+
+  messages Message[]
+
+  @@index([status])
+  @@index([aspirantId, status])
+  @@index([agencyId, status])
+}
+
+// =====================================================================
+// 7. お気に入り / メッセージ / 通知
+// =====================================================================
+
+model Favorite {
+  id         String   @id @default(cuid())
+  aspirantId String
+  agencyId   String
+  createdAt  DateTime @default(now())
+
+  aspirant AspirantProfile @relation(fields: [aspirantId], references: [id], onDelete: Cascade)
+  agency   AgencyProfile   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  @@unique([aspirantId, agencyId])
+}
+
+/// 応募 / スカウトのスレッド内メッセージ
+model Message {
+  id            String    @id @default(cuid())
+  applicationId String?
+  scoutId       String?
+  senderId      String // userId
+  body          String
+  readAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  application Application? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  scout       Scout?       @relation(fields: [scoutId], references: [id], onDelete: Cascade)
+  sender      User         @relation("SentMessages", fields: [senderId], references: [id])
+
+  @@index([applicationId])
+  @@index([scoutId])
+  @@index([senderId])
+}
+
+// =====================================================================
+// 9. アセット (S3 画像 / 動画)
+// =====================================================================
+
+/// アップロードされたアバター・カバー・ポートフォリオ・スキル証跡など。
+/// SQLite では type/status を String で保持。Postgres 版では enum。
+model Asset {
+  id          String @id @default(cuid())
+  userId      String
+  type        String // "AVATAR" | "COVER" | "PORTFOLIO_IMAGE" | "PORTFOLIO_VIDEO" | "EVIDENCE_VIDEO" | "EVIDENCE_AUDIO"
+  status      String @default("UPLOADING") // "UPLOADING" | "READY" | "PROCESSING" | "FAILED" | "DELETED"
+  s3Key       String @unique
+  contentType String
+  fileSize    Int?
+
+  // 配信 URL
+  cdnUrl       String?
+  thumbnailUrl String?
+  hlsUrl       String?
+
+  // メディア属性
+  width    Int?
+  height   Int?
+  duration Float?
+
+  metadata String? // JSON
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  readyAt   DateTime?
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  aiEvaluations AIEvaluation[]
+
+  @@index([userId, type])
+  @@index([status])
+}
+
+// =====================================================================
+// 10. AI 評価ジョブ
+// =====================================================================
+
+/// Asset (動画/音声) に対する AI による自動採点ジョブ。
+/// Worker (もしくは API ルート内) が GPT-4 / Vision API を呼び出して結果を保存。
+model AIEvaluation {
+  id           String  @id @default(cuid())
+  assetId      String
+  aspirantId   String?
+  categoryCode String // "VOCAL" | "DANCE" | "ACTING" | ...
+  status       String  @default("PENDING") // "PENDING" | "RUNNING" | "DONE" | "FAILED"
+  score        Int?
+  reasoning    String?
+  metadata     String? // JSON: prompt/usage 等
+  errorMessage String?
+
+  createdAt   DateTime  @default(now())
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([aspirantId])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  type      String // "SCOUT_RECEIVED" | "APPLICATION_UPDATED" | "PAYMENT" | "SYSTEM"
+  title     String
+  body      String
+  linkUrl   String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+}
+
+// =====================================================================
+// 8. 決済 / サブスクリプション
+// =====================================================================
+
+/// 決済トランザクション（Stripe Checkout / Subscription）
+model Payment {
+  id       String  @id @default(cuid())
+  agencyId String? // 事務所サブスク or 案件掲載料
+  userId   String? // 個別購入（将来オーディション参加料など）
+
+  type     String // "SUBSCRIPTION" | "JOB_FEATURE" | "SCOUT_CREDIT" | "EVENT_TICKET"
+  amount   Int // 円
+  currency String @default("jpy")
+  status   String @default("PENDING") // "PENDING" | "SUCCEEDED" | "FAILED" | "REFUNDED"
+
+  // Stripe
+  stripeSessionId       String? @unique
+  stripePaymentIntentId String? @unique
+  stripeInvoiceId       String? @unique
+
+  metadata String? // JSON
+
+  createdAt DateTime  @default(now())
+  paidAt    DateTime?
+
+  agency AgencyProfile? @relation(fields: [agencyId], references: [id])
+
+  @@index([status])
+  @@index([agencyId])
+}
+
+// =====================================================================
+// 9. 監査ログ
+// =====================================================================
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String // "USER_LOGIN" | "AGENCY_VERIFIED" | "RANK_RECALC" | ...
+  target    String? // 対象リソース（"Job:xxx" など）
+  metadata  String? // JSON
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([action])
+}

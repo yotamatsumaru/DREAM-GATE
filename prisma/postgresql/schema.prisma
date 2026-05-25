@@ -1,0 +1,613 @@
+// =====================================================================
+// DREAM GATE - Prisma Schema (PostgreSQL 本番版)
+// =====================================================================
+// このファイルは AWS RDS PostgreSQL 15 用の本番スキーマです。
+//
+// SQLite 版 (../schema.prisma) との違い:
+//   - provider = "postgresql"
+//   - String フィールドの一部を ネイティブ enum 化
+//   - JSON フィールドは Json 型 (Postgres jsonb) を使用
+//   - 大規模データ向けにいくつかインデックスを追加
+//
+// 切り替え手順は scripts/migrate-to-postgres.sh / docs/deploy/MIGRATION.md
+// を参照してください。
+// =====================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =====================================================================
+// 1. Enums (PostgreSQL ネイティブ)
+// =====================================================================
+
+enum UserRole {
+  ASPIRANT
+  AGENCY
+  ADMIN
+}
+
+enum Gender {
+  FEMALE
+  MALE
+  OTHER
+}
+
+enum Rank {
+  S
+  A
+  B
+  C
+  D
+}
+
+enum VerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum SubscriptionPlan {
+  FREE
+  BASIC
+  PRO
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  INACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+enum JobType {
+  AUDITION
+  GIG
+  PERMANENT
+  TRAINEE
+}
+
+enum JobStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+  FILLED
+}
+
+enum ApplicationStatus {
+  PENDING
+  REVIEWING
+  SHORTLISTED
+  INTERVIEW
+  OFFERED
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum ScoutStatus {
+  SENT
+  OPENED
+  REPLIED
+  ACCEPTED
+  DECLINED
+  EXPIRED
+}
+
+enum EvaluationSource {
+  HUMAN
+  AI
+  AUDITION
+}
+
+enum PaymentType {
+  SUBSCRIPTION
+  JOB_FEATURE
+  SCOUT_CREDIT
+  EVENT_TICKET
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum NotificationType {
+  SCOUT_RECEIVED
+  APPLICATION_UPDATED
+  PAYMENT
+  MESSAGE
+  AGENCY_VERIFIED
+  AI_EVALUATION
+  SYSTEM
+}
+
+enum AssetType {
+  AVATAR
+  COVER
+  PORTFOLIO_IMAGE
+  PORTFOLIO_VIDEO
+  EVIDENCE_VIDEO
+  EVIDENCE_AUDIO
+}
+
+enum AssetStatus {
+  UPLOADING
+  READY
+  PROCESSING
+  FAILED
+  DELETED
+}
+
+// =====================================================================
+// 2. ユーザー / 認証
+// =====================================================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String
+  role          UserRole
+  emailVerified DateTime?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  aspirantProfile AspirantProfile?
+  agencyProfile   AgencyProfile?
+
+  notifications Notification[]
+  sessions      Session[]
+  auditLogs     AuditLog[]
+  sentMessages  Message[]      @relation("SentMessages")
+  assets        Asset[]
+
+  @@index([role])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// =====================================================================
+// 3. 志望者プロフィール
+// =====================================================================
+
+model AspirantProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  displayName String
+  realName    String?
+  birthDate   DateTime
+  gender      Gender
+  prefecture  String
+  heightCm    Int?
+  bio         String?
+
+  avatarUrl     String?
+  coverUrl      String?
+  portfolioUrls Json?
+
+  twitter   String?
+  instagram String?
+  tiktok    String?
+  youtube   String?
+
+  totalScore    Int      @default(0)
+  rank          Rank     @default(D)
+  rankUpdatedAt DateTime @default(now())
+
+  isPublic       Boolean @default(true)
+  isOpenToScout  Boolean @default(true)
+
+  desiredGenres Json?
+  availability  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  skills           AspirantSkill[]
+  applications     Application[]
+  scoutsReceived   Scout[]            @relation("ScoutToAspirant")
+  favoriteAgencies Favorite[]
+  evaluations      SkillEvaluation[]
+
+  @@index([rank])
+  @@index([totalScore])
+  @@index([prefecture])
+  @@index([isPublic, isOpenToScout])
+}
+
+// =====================================================================
+// 4. スキル
+// =====================================================================
+
+model SkillCategory {
+  id          String  @id @default(cuid())
+  code        String  @unique
+  name        String
+  description String?
+  weight      Float   @default(1.0)
+  sortOrder   Int     @default(0)
+
+  aspirantSkills AspirantSkill[]
+  evaluations    SkillEvaluation[]
+}
+
+model AspirantSkill {
+  id            String   @id @default(cuid())
+  aspirantId    String
+  categoryId    String
+
+  selfScore     Int      @default(0)
+  verifiedScore Int      @default(0)
+  finalScore    Int      @default(0)
+  evidenceUrl   String?
+
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  aspirant AspirantProfile @relation(fields: [aspirantId], references: [id], onDelete: Cascade)
+  category SkillCategory   @relation(fields: [categoryId], references: [id])
+
+  @@unique([aspirantId, categoryId])
+  @@index([finalScore])
+}
+
+model SkillEvaluation {
+  id          String           @id @default(cuid())
+  aspirantId  String
+  categoryId  String
+  evaluatorId String?
+  score       Int
+  comment     String?
+  source      EvaluationSource @default(HUMAN)
+  createdAt   DateTime         @default(now())
+
+  aspirant AspirantProfile @relation(fields: [aspirantId], references: [id], onDelete: Cascade)
+  category SkillCategory   @relation(fields: [categoryId], references: [id])
+
+  @@index([aspirantId, categoryId])
+  @@index([source])
+}
+
+// =====================================================================
+// 5. 事務所
+// =====================================================================
+
+model AgencyProfile {
+  id   String @id @default(cuid())
+  user User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  userId         String  @unique
+  companyName    String
+  legalName      String?
+  representative String?
+  prefecture     String
+  address        String?
+  phone          String?
+  websiteUrl     String?
+  description    String?
+  logoUrl        String?
+  coverUrl       String?
+
+  verificationStatus VerificationStatus @default(PENDING)
+  verifiedAt         DateTime?
+  trustScore         Int                @default(50)
+  trustBadge         String?
+
+  genres        Json?
+  foundedYear   Int?
+  employeeCount Int?
+
+  subscriptionPlan     SubscriptionPlan   @default(FREE)
+  subscriptionStatus   SubscriptionStatus @default(INACTIVE)
+  stripeCustomerId     String?            @unique
+  stripeSubscriptionId String?            @unique
+  subscriptionEndsAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  jobs         Job[]
+  scoutsSent   Scout[]        @relation("ScoutFromAgency")
+  applications Application[]
+  favoritedBy  Favorite[]
+  payments     Payment[]
+  reviews      AgencyReview[]
+
+  @@index([verificationStatus])
+  @@index([trustScore])
+  @@index([subscriptionPlan])
+}
+
+model AgencyReview {
+  id          String   @id @default(cuid())
+  agencyId    String
+  authorId    String
+  rating      Int
+  title       String
+  body        String
+  isAnonymous Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  agency AgencyProfile @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  @@index([agencyId])
+}
+
+// =====================================================================
+// 6. 案件
+// =====================================================================
+
+model Job {
+  id          String  @id @default(cuid())
+  agencyId    String
+  title       String
+  slug        String  @unique
+  description String
+  jobType     JobType
+  genre       String
+
+  minAge     Int?
+  maxAge     Int?
+  gender     String?
+  prefecture String?
+  remoteOk   Boolean @default(false)
+
+  requiredSkills Json?
+  minRank        Rank?
+
+  compensationType String?
+  compensationMin  Int?
+  compensationMax  Int?
+
+  applicationDeadline DateTime?
+  workStartAt         DateTime?
+  workEndAt           DateTime?
+
+  status      JobStatus @default(DRAFT)
+  publishedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  agency       AgencyProfile @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  applications Application[]
+  scouts       Scout[]
+
+  @@index([status])
+  @@index([genre])
+  @@index([prefecture])
+  @@index([agencyId, status])
+}
+
+// =====================================================================
+// 7. 応募 / スカウト
+// =====================================================================
+
+model Application {
+  id         String            @id @default(cuid())
+  jobId      String
+  aspirantId String
+  agencyId   String
+
+  message    String?
+  status     ApplicationStatus @default(PENDING)
+  matchScore Int?
+
+  reviewedAt DateTime?
+  decidedAt  DateTime?
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  job      Job             @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  aspirant AspirantProfile @relation(fields: [aspirantId], references: [id], onDelete: Cascade)
+  agency   AgencyProfile   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@unique([jobId, aspirantId])
+  @@index([status])
+  @@index([aspirantId])
+  @@index([agencyId])
+}
+
+model Scout {
+  id         String      @id @default(cuid())
+  agencyId   String
+  aspirantId String
+  jobId      String?
+
+  subject    String
+  body       String
+  matchScore Int?
+
+  status     ScoutStatus @default(SENT)
+  expiresAt  DateTime?
+  openedAt   DateTime?
+  repliedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  agency   AgencyProfile   @relation("ScoutFromAgency", fields: [agencyId], references: [id], onDelete: Cascade)
+  aspirant AspirantProfile @relation("ScoutToAspirant", fields: [aspirantId], references: [id], onDelete: Cascade)
+  job      Job?            @relation(fields: [jobId], references: [id])
+  messages Message[]
+
+  @@index([status])
+  @@index([aspirantId, status])
+  @@index([agencyId, status])
+}
+
+model Favorite {
+  id         String   @id @default(cuid())
+  aspirantId String
+  agencyId   String
+  createdAt  DateTime @default(now())
+
+  aspirant AspirantProfile @relation(fields: [aspirantId], references: [id], onDelete: Cascade)
+  agency   AgencyProfile   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  @@unique([aspirantId, agencyId])
+}
+
+model Message {
+  id            String    @id @default(cuid())
+  applicationId String?
+  scoutId       String?
+  senderId      String
+  body          String
+  readAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  application Application? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  scout       Scout?       @relation(fields: [scoutId], references: [id], onDelete: Cascade)
+  sender      User         @relation("SentMessages", fields: [senderId], references: [id])
+
+  @@index([applicationId])
+  @@index([scoutId])
+}
+
+model Notification {
+  id      String           @id @default(cuid())
+  userId  String
+  type    NotificationType
+  title   String
+  body    String
+  linkUrl String?
+  readAt  DateTime?
+
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+}
+
+// =====================================================================
+// 8. 決済
+// =====================================================================
+
+model Payment {
+  id String @id @default(cuid())
+
+  agencyId String?
+  userId   String?
+
+  type     PaymentType
+  amount   Int
+  currency String        @default("jpy")
+  status   PaymentStatus @default(PENDING)
+
+  stripeSessionId       String? @unique
+  stripePaymentIntentId String? @unique
+  stripeInvoiceId       String? @unique
+
+  metadata Json?
+
+  createdAt DateTime  @default(now())
+  paidAt    DateTime?
+
+  agency AgencyProfile? @relation(fields: [agencyId], references: [id])
+
+  @@index([status])
+  @@index([agencyId])
+}
+
+// =====================================================================
+// 9. アセット (S3 画像/動画)
+// =====================================================================
+
+model Asset {
+  id   String @id @default(cuid())
+  user User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  userId      String
+  type        AssetType
+  status      AssetStatus @default(UPLOADING)
+  s3Key       String      @unique
+  contentType String
+  fileSize    Int?
+
+  cdnUrl       String?
+  thumbnailUrl String?
+  hlsUrl       String?
+
+  width    Int?
+  height   Int?
+  duration Float?
+
+  metadata Json?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  readyAt   DateTime?
+
+  aiEvaluations AIEvaluation[]
+
+  @@index([userId, type])
+  @@index([status])
+}
+
+// =====================================================================
+// 10. AI 評価ジョブ
+// =====================================================================
+
+model AIEvaluation {
+  id         String  @id @default(cuid())
+  assetId    String
+  asset      Asset   @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  aspirantId String?
+
+  categoryCode String
+  status       String @default("PENDING")
+  score        Int?
+  reasoning    String?
+  metadata     Json?
+  errorMessage String?
+
+  createdAt   DateTime  @default(now())
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  @@index([status])
+  @@index([aspirantId])
+}
+
+// =====================================================================
+// 11. 監査ログ
+// =====================================================================
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  target    String?
+  metadata  Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([action])
+}
